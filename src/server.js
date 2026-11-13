@@ -44,12 +44,22 @@ const port = Number(process.env.PORT) || 3000;
 app.listen(port, () => {
   console.log(`API Bela Donzela rodando na porta ${port}`);
   log.info('system', 'servidor_iniciado', { port });
-  ensureBaseData().catch((err) => {
-    console.error('Não foi possível preparar os dados iniciais:', err.message);
-    log.error('system', 'dados_iniciais_falharam', { reason: err.message });
-  });
-  require('./lib/upgrade')
-    .upgradeAppointments()
-    .catch((err) => console.error('Não foi possível ajustar os agendamentos antigos. Rode "npm run setup" para atualizar o banco:', err.message));
+  require('./lib/ensureSchema')
+    .ensureSchema()
+    .catch((err) => {
+      console.error('Não foi possível preparar o banco de dados:', err.message);
+      log.error('system', 'banco_falhou', { reason: String(err.message).slice(0, 400) });
+    })
+    .then(() =>
+      ensureBaseData().catch((err) => {
+        console.error('Não foi possível preparar os dados iniciais:', err.message);
+        log.error('system', 'dados_iniciais_falharam', { reason: err.message });
+      })
+    )
+    .then(() =>
+      require('./lib/upgrade')
+        .upgradeAppointments()
+        .catch((err) => console.error('Não foi possível ajustar os agendamentos antigos:', err.message))
+    );
   require('./lib/reminders').start();
 });

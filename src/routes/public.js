@@ -85,6 +85,26 @@ router.post(
 
 router.get('/health', (_req, res) => res.json({ ok: true }));
 
+// Diagnóstico: mostra se o banco responde e qual tabela está com problema (sem expor dados).
+router.get(
+  '/health/db',
+  wrap(async (_req, res) => {
+    const tables = {};
+    let ok = true;
+    for (const model of ['service', 'user', 'admin', 'appointment', 'pushToken', 'notification']) {
+      try {
+        await prisma[model].count();
+        tables[model] = 'ok';
+      } catch (e) {
+        ok = false;
+        const last = String((e && e.message) || e).split('\n').filter(Boolean).pop() || '';
+        tables[model] = `ERRO ${(e && e.code) || ''} ${last}`.trim().slice(0, 200);
+      }
+    }
+    res.status(ok ? 200 : 500).json({ ok, tables });
+  })
+);
+
 router.get(
   '/info',
   wrap(async (_req, res) => {
