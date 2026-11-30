@@ -31,7 +31,8 @@ const origins = (process.env.CORS_ORIGINS || '')
 
 app.use(helmet());
 app.use(log.requestLogger);
-app.use(cors(origins.length ? { origin: origins } : undefined));
+// CORS liberado para qualquer origem (a API é protegida por login/JWT, não por origem).
+app.use(cors());
 app.use(express.json({ limit: '50kb' }));
 
 app.use('/api/admin', adminRoutes);
