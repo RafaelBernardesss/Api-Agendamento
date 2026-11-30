@@ -1,10 +1,18 @@
 const prisma = require('../db');
 const log = require('./logger');
+const { sendWebPush } = require('./fcm');
 
 const EXPO_SEND = 'https://exp.host/--/api/v2/push/send';
 const EXPO_RECEIPTS = 'https://exp.host/--/api/v2/push/getReceipts';
 const CHUNK = 100;
 const RECEIPT_DELAY_MS = 20 * 1000;
+
+// Dois tipos de aparelho: o aplicativo (token do Expo) e o site/iPhone (token do Firebase).
+const EXPO_TOKEN = /^(Exponent|Expo)PushToken\[[^\]\s]+\]$/;
+const WEB_TOKEN = /^[A-Za-z0-9_:.-]{100,4096}$/;
+function isValidPushToken(token) {
+  return EXPO_TOKEN.test(token) || WEB_TOKEN.test(token);
+}
 
 function headers() {
   const h = { Accept: 'application/json', 'Content-Type': 'application/json' };
@@ -58,9 +66,21 @@ async function sendPush(owners, { title, body, data = {} }) {
       return { sent: 0, tokens: 0 };
     }
 
+    const expoRows = rows.filter((r) => EXPO_TOKEN.test(r.token));
+    const webRows = rows.filter((r) => !EXPO_TOKEN.test(r.token));
+
     let sent = 0;
-    for (let i = 0; i < rows.length; i += CHUNK) {
-      const chunk = rows.slice(i, i + CHUNK);
+
+    // Site / iPhone (Firebase). Não lança erro: se falhar, o envio ao aplicativo continua.
+    if (webRows.length) {
+      const web = await sendWebPush(webRows.map((r) => r.token), { title, body, data });
+      sent += web.sent;
+      await removeTokens(web.dead);
+    }
+
+    // Aplicativo (Expo) — lógica original, sem alterações.
+    for (let i = 0; i < expoRows.length; i += CHUNK) {
+      const chunk = expoRows.slice(i, i + CHUNK);
       const messages = chunk.map((r) => ({
         to: r.token,
         title,
@@ -99,7 +119,7 @@ async function sendPush(owners, { title, body, data = {} }) {
       await removeTokens(dead);
       if (pending.length) checkReceipts(pending);
     }
-    log.info('push', `push enviado ao Expo (${sent}/${rows.length})`);
+    log.info('push', `push enviado (${sent}/${rows.length}; app ${expoRows.length}, site ${webRows.length})`);
     return { sent, tokens: rows.length };
   } catch (err) {
     log.error('push', `falha ao enviar push: ${err.message}`);
@@ -107,4 +127,4 @@ async function sendPush(owners, { title, body, data = {} }) {
   }
 }
 
-module.exports = { sendPush };
+module.exports = { sendPush, isValidPushToken };

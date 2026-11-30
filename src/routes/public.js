@@ -7,7 +7,7 @@ const { OPEN, INACTIVE, ADMIN_INBOX } = require('../lib/status');
 const { adminNameMatches } = require('../lib/adminName');
 const log = require('../lib/logger');
 const { authLimiter, bookingLimiter, actionLimiter, pushLimiter } = require('../lib/rateLimits');
-const { sendPush } = require('../lib/push');
+const { sendPush, isValidPushToken } = require('../lib/push');
 const A = require('../lib/availability');
 const { WITH_SERVICES, serviceList, serviceNames, resolveServices, totalDuration } = require('../lib/appointmentServices');
 
@@ -388,7 +388,7 @@ router.post(
   })
 );
 
-const pushTokenSchema = z.string().trim().regex(/^(Exponent|Expo)PushToken\[[^\]\s]+\]$/, 'Token inválido.');
+const pushTokenSchema = z.string().trim().refine(isValidPushToken, 'Token inválido.');
 
 router.post(
   '/push-token',

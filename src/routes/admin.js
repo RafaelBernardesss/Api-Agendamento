@@ -10,6 +10,7 @@ const S = require('../lib/schedule');
 const { adminNameMatches } = require('../lib/adminName');
 const { finishPastAppointments } = require('../lib/finishPast');
 const log = require('../lib/logger');
+const { isValidPushToken } = require('../lib/push');
 const A = require('../lib/availability');
 const { OPEN, ADMIN_INBOX } = require('../lib/status');
 const { WITH_SERVICES, serviceList, serviceNames } = require('../lib/appointmentServices');
@@ -381,7 +382,7 @@ router.post(
   })
 );
 
-const adminPushToken = z.string().trim().regex(/^(Exponent|Expo)PushToken\[[^\]\s]+\]$/, 'Token inválido.');
+const adminPushToken = z.string().trim().refine(isValidPushToken, 'Token inválido.');
 
 router.post(
   '/push-token',
