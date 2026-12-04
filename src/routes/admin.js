@@ -136,7 +136,7 @@ router.post(
 
     await prisma.adminCode.deleteMany({ where: { adminId: admin.id } });
     const token = jwt.sign({ role: 'admin', sub: admin.id, username: admin.username }, process.env.JWT_SECRET, {
-      expiresIn: '12h',
+      expiresIn: process.env.ADMIN_SESSION || '365d',
     });
     log.info('auth', 'admin_login_ok', { ip: req.ip, admin: admin.username });
     res.json({ token, username: admin.username });

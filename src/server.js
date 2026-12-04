@@ -63,4 +63,5 @@ app.listen(port, () => {
         .catch((err) => console.error('Não foi possível ajustar os agendamentos antigos:', err.message))
     );
   require('./lib/reminders').start();
+  require('./lib/fixedSlots').start();
 });

@@ -6,6 +6,7 @@ const FIELDS = {
   Notification: { phone: 'det', message: 'random' },
   PushToken: { token: 'det', owner: 'det' },
   Admin: { phone: 'det', email: 'random' },
+  FixedSlot: { clientName: 'random', phone: 'det' },
 };
 
 const LOGIC = ['AND', 'OR', 'NOT'];

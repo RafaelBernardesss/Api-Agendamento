@@ -13,7 +13,8 @@ const { WITH_SERVICES, serviceList, serviceNames, resolveServices, totalDuration
 
 const router = express.Router();
 
-const MAX_ACTIVE_PER_PHONE = 5;
+const MAX_ACTIVE_PER_PHONE = 20;
+const MAX_FIXED_PER_PHONE = 3;
 
 function parseServiceIds(query) {
   const raw = query.serviceIds !== undefined && query.serviceIds !== '' ? query.serviceIds : query.serviceId;
@@ -197,7 +198,7 @@ router.post(
 
     const today = S.nowInSaoPaulo().date;
     const active = await prisma.appointment.count({
-      where: { phone: body.phone, status: { in: OPEN }, date: { gte: today } },
+      where: { phone: body.phone, status: { in: OPEN }, date: { gte: today }, fixedSlotId: null },
     });
     if (active >= MAX_ACTIVE_PER_PHONE) {
       throw new HttpError(429, 'Você já tem muitos agendamentos futuros. Cancele algum ou fale conosco.');
@@ -321,6 +322,97 @@ router.post(
       data: { screen: '/admin' },
     }).catch(() => {});
     res.json(publicAppointment(updated));
+  })
+);
+
+// ---------- Horários fixos (toda semana, mesmo dia e horário) ----------
+const FIXED = require('../lib/fixedSlots');
+
+const fixedSchema = z.object({
+  clientName: z.string({ required_error: 'Informe seu nome.' }).trim().min(2, 'Informe seu nome.').max(80, 'Nome muito longo.'),
+  phone: phoneSchema,
+  weekday: z.number({ invalid_type_error: 'Dia da semana inválido.' }).int().min(0).max(6),
+  time: z.string().regex(/^\d{2}:\d{2}$/, 'Horário inválido.'),
+  serviceIds: z.array(z.number().int(), { required_error: 'Escolha ao menos um serviço.' }).min(1, 'Escolha ao menos um serviço.').max(100),
+});
+
+const WEEKDAYS_PT = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
+
+function publicFixed(f) {
+  return { id: f.id, weekday: f.weekday, time: f.time, serviceIds: String(f.serviceIds).split(',').map(Number), durationMinutes: f.durationMinutes };
+}
+
+router.get(
+  '/fixed-slots',
+  wrap(async (req, res) => {
+    const phone = S.normalizePhone(String(req.query.phone || ''));
+    if (!phone) throw new HttpError(400, 'Telefone inválido.');
+    const list = await prisma.fixedSlot.findMany({ where: { phone, active: true }, orderBy: [{ weekday: 'asc' }, { time: 'asc' }] });
+    const services = await prisma.service.findMany();
+    const byId = new Map(services.map((s) => [s.id, s.name]));
+    res.json(list.map((f) => ({ ...publicFixed(f), services: publicFixed(f).serviceIds.map((id) => byId.get(id)).filter(Boolean) })));
+  })
+);
+
+router.post(
+  '/fixed-slots',
+  bookingLimiter,
+  wrap(async (req, res) => {
+    const body = fixedSchema.parse(req.body && typeof req.body === 'object' ? req.body : {});
+    const services = await resolveServices(prisma, body.serviceIds, HttpError);
+
+    const count = await prisma.fixedSlot.count({ where: { phone: body.phone, active: true } });
+    if (count >= MAX_FIXED_PER_PHONE) {
+      throw new HttpError(429, `Você já tem ${MAX_FIXED_PER_PHONE} horários fixos. Cancele algum para criar outro.`);
+    }
+    const same = await prisma.fixedSlot.findFirst({ where: { phone: body.phone, active: true, weekday: body.weekday, time: body.time } });
+    if (same) throw new HttpError(409, 'Você já tem este horário fixo.');
+
+    const slot = await prisma.fixedSlot.create({
+      data: {
+        clientName: body.clientName,
+        phone: body.phone,
+        weekday: body.weekday,
+        time: body.time,
+        durationMinutes: totalDuration(services),
+        serviceIds: services.map((s) => s.id).join(','),
+      },
+    });
+    const { created } = await FIXED.generateForSlot({ prisma, sendPush, slot });
+    if (created.length === 0) {
+      await prisma.fixedSlot.delete({ where: { id: slot.id } });
+      throw new HttpError(409, `Esse horário não está disponível nas próximas semanas (${WEEKDAYS_PT[body.weekday]}). Escolha outro horário.`);
+    }
+    log.info('agendamento', 'horario_fixo_criado', { slotId: slot.id, weekday: slot.weekday, time: slot.time });
+    res.status(201).json({ ...publicFixed(slot), booked: created.map((a) => ({ date: a.date, time: a.time })) });
+  })
+);
+
+router.post(
+  '/fixed-slots/:id/cancel',
+  actionLimiter,
+  wrap(async (req, res) => {
+    const id = Number(req.params.id);
+    const phone = S.normalizePhone(String((req.body && req.body.phone) || ''));
+    if (!Number.isInteger(id) || !phone) throw new HttpError(400, 'Dados inválidos.');
+    const slot = await prisma.fixedSlot.findUnique({ where: { id } });
+    if (!slot || slot.phone !== phone || !slot.active) throw new HttpError(404, 'Horário fixo não encontrado.');
+
+    await prisma.fixedSlot.update({ where: { id }, data: { active: false } });
+    const today = S.nowInSaoPaulo().date;
+    const future = await prisma.appointment.findMany({ where: { fixedSlotId: id, status: { in: OPEN }, date: { gte: today } } });
+    for (const a of future) {
+      await prisma.appointment.update({ where: { id: a.id }, data: { status: 'CANCELED', slotKey: null } });
+    }
+    await prisma.notification.create({
+      data: {
+        phone: ADMIN_INBOX,
+        title: 'Horário fixo cancelado',
+        message: `${slot.clientName} cancelou o horário fixo de ${WEEKDAYS_PT[slot.weekday]} às ${slot.time}. ${future.length} agendamento(s) futuro(s) liberado(s).`,
+      },
+    });
+    sendPush([ADMIN_INBOX], { title: 'Horário fixo cancelado', body: `${slot.clientName} · ${WEEKDAYS_PT[slot.weekday]} às ${slot.time}`, data: { screen: '/admin' } }).catch(() => {});
+    res.json({ ok: true, canceled: future.length });
   })
 );
 
