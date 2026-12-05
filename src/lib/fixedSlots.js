@@ -98,8 +98,21 @@ async function generateForSlot({ prisma, sendPush, slot, now = new Date() }) {
   return { created, skipped };
 }
 
+let warnedMissing = false;
+
 async function generateAll({ prisma, sendPush, now = new Date() }) {
-  const slots = await prisma.fixedSlot.findMany({ where: { active: true } });
+  // Se o banco/Prisma ainda não conhece a tabela nova, avisa uma vez e segue sem atrapalhar o resto.
+  let slots;
+  try {
+    if (!prisma.fixedSlot) throw new Error('modelo FixedSlot ausente');
+    slots = await prisma.fixedSlot.findMany({ where: { active: true } });
+  } catch (err) {
+    if (!warnedMissing) {
+      warnedMissing = true;
+      log.warn('system', 'horarios_fixos_desativados', { reason: 'rode "npx prisma generate" e "npx prisma db push"', detail: String(err.message).slice(0, 120) });
+    }
+    return { created: 0 };
+  }
   let total = 0;
   for (const slot of slots) {
     try {
