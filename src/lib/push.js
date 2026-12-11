@@ -1,6 +1,7 @@
 const prisma = require('../db');
 const log = require('./logger');
 const { sendWebPush } = require('./fcm');
+const { sendWebPushStandard, isWebPushToken } = require('./webpush');
 
 const EXPO_SEND = 'https://exp.host/--/api/v2/push/send';
 const EXPO_RECEIPTS = 'https://exp.host/--/api/v2/push/getReceipts';
@@ -67,9 +68,17 @@ async function sendPush(owners, { title, body, data = {} }) {
     }
 
     const expoRows = rows.filter((r) => EXPO_TOKEN.test(r.token));
-    const webRows = rows.filter((r) => !EXPO_TOKEN.test(r.token));
+    const wpRows = rows.filter((r) => isWebPushToken(r.token)); // site/iPhone — Web Push padrão (VAPID)
+    const webRows = rows.filter((r) => !EXPO_TOKEN.test(r.token) && !isWebPushToken(r.token)); // site — Firebase
 
     let sent = 0;
+
+    // Site / iPhone (Web Push padrão). Também nunca lança erro.
+    if (wpRows.length) {
+      const wp = await sendWebPushStandard(wpRows.map((r) => r.token), { title, body, data });
+      sent += wp.sent;
+      await removeTokens(wp.dead);
+    }
 
     // Site / iPhone (Firebase). Não lança erro: se falhar, o envio ao aplicativo continua.
     if (webRows.length) {
@@ -119,7 +128,7 @@ async function sendPush(owners, { title, body, data = {} }) {
       await removeTokens(dead);
       if (pending.length) checkReceipts(pending);
     }
-    log.info('push', `push enviado (${sent}/${rows.length}; app ${expoRows.length}, site ${webRows.length})`);
+    log.info('push', `push enviado (${sent}/${rows.length}; app ${expoRows.length}, site ${wpRows.length + webRows.length})`);
     return { sent, tokens: rows.length };
   } catch (err) {
     log.error('push', `falha ao enviar push: ${err.message}`);

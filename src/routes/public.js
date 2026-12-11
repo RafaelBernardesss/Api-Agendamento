@@ -480,6 +480,13 @@ router.post(
   })
 );
 
+// Chave pública VAPID: o site precisa dela para criar a assinatura de notificações.
+router.get('/web-push/key', (_req, res) => {
+  const publicKey = (process.env.VAPID_PUBLIC_KEY || '').trim();
+  if (!publicKey) return res.status(503).json({ error: 'Notificações do site não estão ativas no servidor.' });
+  res.set('Cache-Control', 'public, max-age=3600').json({ publicKey });
+});
+
 const pushTokenSchema = z.string().trim().refine(isValidPushToken, 'Token inválido.');
 
 router.post(
